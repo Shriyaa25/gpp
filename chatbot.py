@@ -2,8 +2,8 @@ import requests
 import json
 import os
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "llama3.2:3b"
+OLLAMA_ENDPOINT = "http://localhost:11434/api/generate"
+MODEL_NAME = "llama3.2:3b"
 
 QUERIES = [
     "Where is my order #5521?",
@@ -32,18 +32,20 @@ def load_template(filename):
     with open(f"prompts/{filename}", "r") as f:
         return f.read()
 
-def generate_response(prompt):
+def query_ollama(prompt):
     payload = {
-        "model": MODEL,
+        "model": MODEL_NAME,
         "prompt": prompt,
-        "stream": False
+        "stream": False  # We want the full response at once
     }
     try:
-        response = requests.post(OLLAMA_URL, json=payload, timeout=30)
-        response.raise_for_status()
-        return response.json().get("response", "Error: No response").strip()
-    except Exception as e:
-        return f"Error connecting to Ollama: {str(e)}"
+        response = requests.post(OLLAMA_ENDPOINT, json=payload)
+        response.raise_for_status() # Raise an exception for bad status codes
+        # The actual response text is in the 'response' key of the JSON
+        return json.loads(response.text).get("response", "").strip()
+    except requests.exceptions.RequestException as e:
+        print(f"Error querying Ollama: {e}")
+        return "Error: Could not get a response from the model."
 
 def main():
     zero_shot_template = load_template("zero_shot_template.txt")
@@ -56,8 +58,8 @@ def main():
         print(f"Processing Query {i}/20: {query}")
         
         # Zero-Shot
-        zero_shot_prompt = zero_shot_template.replace("{{query}}", query)
-        zero_shot_response = generate_response(zero_shot_prompt)
+        zero_shot_prompt = zero_shot_template.replace("{query}", query)
+        zero_shot_response = query_ollama(zero_shot_prompt)
         results.append({
             "num": i,
             "query": query,
@@ -66,8 +68,8 @@ def main():
         })
         
         # One-Shot
-        one_shot_prompt = one_shot_template.replace("{{query}}", query)
-        one_shot_response = generate_response(one_shot_prompt)
+        one_shot_prompt = one_shot_template.replace("{query}", query)
+        one_shot_response = query_ollama(one_shot_prompt)
         results.append({
             "num": i,
             "query": query,
@@ -75,11 +77,17 @@ def main():
             "response": one_shot_response
         })
     
-    # Save to a format that can be easily turned into eval/results.md
-    with open("eval/raw_results.json", "w") as f:
-        json.dump(results, f, indent=2)
+    # Write the output table directly to eval/results_unscored.md as requested,
+    # without overwriting the user's manual evaluation results in results.md
+    with open("eval/results_unscored.md", "w") as f:
+        f.write("# Unscored Evaluation Results\n\n")
+        f.write("| Query # | Customer Query | Prompting Method | Response | Relevance (1-5) | Coherence (1-5) | Helpfulness (1-5) |\n")
+        f.write("|---------|----------------|------------------|----------|-----------------|-----------------|-------------------|\n")
+        for r in results:
+            response_clean = r['response'].replace("\n", " ") # Keep it on one row in markdown
+            f.write(f"| {r['num']} | {r['query']} | {r['method']} | {response_clean} | | | |\n")
     
-    print("Generation complete. Results saved to eval/raw_results.json")
+    print("Generation complete. Results saved to eval/results_unscored.md")
 
 if __name__ == "__main__":
     if not os.path.exists("eval"):
